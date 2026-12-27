@@ -18,8 +18,8 @@ jobs:
             echo "== $x"
             ls "$x/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs" 2>/dev/null || true
           done
-          SDK=$(ls -d /Applications/Xcode*.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.1.sdk 2>/dev/null | head -1)
-          if [ -z "$SDK" ]; then echo "MacOSX26.1.sdk not found"; exit 1; fi
+          SDK=$(ls -d /Applications/Xcode_26.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.sdk /Applications/Xcode_26.1.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.sdk 2>/dev/null | head -1)
+          if [ -z "$SDK" ]; then echo "MacOSX26.sdk in Xcode 26.1 not found"; exit 1; fi
           echo "SDK=$SDK"
           shasum -a 256 "$SDK/SDKSettings.json"
           du -sh "$SDK"
