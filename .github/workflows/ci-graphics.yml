@@ -26,6 +26,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sdk-out"
           ditto "$SDK" "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk"
           ls -la "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk" | head
+          tar -czf "$RUNNER_TEMP/sdk-out/sdk.tar.gz" -C "$RUNNER_TEMP/sdk-out" MacOSX26.1.sdk
+          rm -rf "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk"
+          ls -lh "$RUNNER_TEMP/sdk-out"
       - name: upload SDK
         uses: actions/upload-artifact@v4
         with:
@@ -57,6 +60,8 @@ jobs:
         env:
           ERHAI_PULL_IMAGE: "1"
         run: |
+          ls -lh "$RUNNER_TEMP/inputs"
+          tar -xzf "$RUNNER_TEMP/inputs/sdk.tar.gz" -C "$RUNNER_TEMP/inputs"
           ls "$RUNNER_TEMP/inputs"
           mkdir -p "$RUNNER_TEMP/out"
           start=$(date +%s); cd src
