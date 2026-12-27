@@ -24,7 +24,8 @@ jobs:
           shasum -a 256 "$SDK/SDKSettings.json"
           du -sh "$SDK"
           mkdir -p "$RUNNER_TEMP/sdk-out"
-          cp -aL "$SDK" "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk"
+          ditto "$SDK" "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk"
+          ls -la "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk" | head
       - name: upload SDK
         uses: actions/upload-artifact@v4
         with:
