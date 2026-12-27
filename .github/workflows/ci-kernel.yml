@@ -54,7 +54,9 @@ jobs:
       - name: kernel build
         env:
           ERHAI_PULL_IMAGE: "1"
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh release download kdk --repo "$GITHUB_REPOSITORY" --pattern 'Kernel_Debug_Kit_*.dmg' --dir "$RUNNER_TEMP/inputs"
           ls -lh "$RUNNER_TEMP/inputs"
           tar -xzf "$RUNNER_TEMP/inputs/sdk.tar.gz" -C "$RUNNER_TEMP/inputs"
           ls "$RUNNER_TEMP/inputs"
