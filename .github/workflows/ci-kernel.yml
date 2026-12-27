@@ -16,6 +16,8 @@ jobs:
           SDK=/Applications/Xcode_26.5.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk
           if [ ! -d "$SDK" ]; then ls /Applications/Xcode_26.5.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs || true; echo "iPhoneOS26.5.sdk in Xcode 26.5 not found"; exit 1; fi
           echo "SDK=$SDK"
+          ls -la /Library/Developer/KDKs 2>/dev/null || echo "no KDKs dir"
+          ls ~/Library/Developer/KDKs 2>/dev/null || true
           shasum -a 256 "$SDK/SDKSettings.json"
           mkdir -p "$RUNNER_TEMP/sdk-out"
           ditto "$SDK" "$RUNNER_TEMP/sdk-out/iPhoneOS26.5.sdk"
