@@ -61,6 +61,7 @@ jobs:
       - name: build all and pack prebuilt
         env:
           ERHAI_PULL_IMAGE: "1"
+          ERHAI_FORK_PUBKEY: "53ea3d2821eac17a1cd9e6e08ccf32fb50035e2b5fc8bd46ca6d7d3304a46b76"
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download kdk --repo "$GITHUB_REPOSITORY" --pattern 'Kernel_Debug_Kit_*.dmg' --dir "$RUNNER_TEMP/inputs"
