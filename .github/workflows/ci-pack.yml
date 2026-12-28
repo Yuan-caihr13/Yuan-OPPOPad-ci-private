@@ -49,8 +49,8 @@ jobs:
           git clone https://github.com/yzddmr6/onepluspad-2pro-macos.git src
           cd src
           git checkout 4c19514
-          sha256sum ../priv/ci-v115.patch
-          git apply ../priv/ci-v115.patch
+          sha256sum ../priv/ci-v116.patch
+          git apply ../priv/ci-v116.patch
           git status --porcelain | head -20
           cat VERSION || true
       - name: download SDKs
