@@ -50,8 +50,8 @@ jobs:
           cd src
           git checkout 8ed68e31231446f45a7b70cc3523e67bff9c4104
 
-          sha256sum ../priv/ci-v123.patch
-          git apply ../priv/ci-v123.patch
+          sha256sum ../priv/ci-v110.patch
+          git apply ../priv/ci-v110.patch
           git status --porcelain | head -20
           cat VERSION || true
       - name: download SDKs
