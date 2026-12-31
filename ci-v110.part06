@@ -13654,10 +13654,10 @@ index 00000000..390b57ed
 +}
 diff --git a/userland/vkeyboard/README.md b/userland/vkeyboard/README.md
 new file mode 100644
-index 00000000..81c83abf
+index 00000000..74b1d93a
 --- /dev/null
 +++ b/userland/vkeyboard/README.md
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,35 @@
 +<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
 +# ErhaiVKeyboard
 +
@@ -13682,12 +13682,15 @@ index 00000000..81c83abf
 +  keyboard silently never appeared on device.
 +- No focus polling timer; focus follows AX notifications, app activation and
 +  click rechecks. Panels only refresh while visible.
-+  Physical-keyboard suppression is unconditional: a connected cover /
-+  Bluetooth / USB keyboard closes panel and capsule, unplugging brings
-+  the capsule back (v96 removed the menu toggle that claimed to control
-+  this but was honoured nowhere). Manual summon is the capsule or the
-+  settings menu's 显示虚拟键盘, available whenever no physical keyboard
-+  is connected. Focus evaluation gates on the
++  Physical-keyboard suppression is unconditional (v103): a connected cover /
++  Bluetooth / USB keyboard closes the panel and the capsule immediately and
++  blocks every automatic popup (Aqua and lock/login); unplugging brings the
++  capsule back. A manual summon from the settings menu is session-only and
++  never lets auto-popup reopen. The 虚拟键盘设置 menu (opened from the input
++  menu item) has the master switch 启用虚拟键盘 (persisted as VKeyEnabled):
++  off hides the panel and capsule and disables auto-popup everywhere. A
++  stale persisted manual-override default from older builds is cleared once
++  (VKeyDefaultsMigratedV103). Focus evaluation gates on the
 +  keyboard being wanted, never on virtual-HID creation having succeeded,
 +  and stale pre-v66 defaults are migrated once.
 diff --git a/userland/vkeyboard/VKeyHidBridge.h b/userland/vkeyboard/VKeyHidBridge.h
@@ -15642,10 +15645,10 @@ index 00000000..a0ee821f
 +@end
 diff --git a/userland/vkeyboard/VKeyPanelController.h b/userland/vkeyboard/VKeyPanelController.h
 new file mode 100644
-index 00000000..fea97e83
+index 00000000..79dfde52
 --- /dev/null
 +++ b/userland/vkeyboard/VKeyPanelController.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,42 @@
 +// SPDX-License-Identifier: BSD-2-Clause-Patent
 +// Manages non-activating Liquid Glass keyboard panels (Docked, Floating, Split),
 +// key callout popup, and floating summon capsule.
@@ -15658,10 +15661,9 @@ index 00000000..fea97e83
 +@interface VKeyPanelController : NSObject
 +
 +@property (nonatomic, readonly) BOOL visible;
-+// v102: user manually enabled the keyboard while a physical/Bluetooth
-+// keyboard is connected; that choice wins over the auto-close until the
-+// user closes it manually or the physical keyboard is unplugged.
-+@property (nonatomic, readonly) BOOL manualOverride;
++// v103: master enable switch (virtual keyboard settings in the input menu).
++// Off hides the panel and capsule and suppresses every automatic popup.
++@property (nonatomic) BOOL enabled;
 +@property (nonatomic) VKeyMode mode;
 +@property (nonatomic) VKeyTheme theme;
 +@property (nonatomic) VKeyLayer layerKind;
@@ -15691,10 +15693,10 @@ index 00000000..fea97e83
 +NS_ASSUME_NONNULL_END
 diff --git a/userland/vkeyboard/VKeyPanelController.m b/userland/vkeyboard/VKeyPanelController.m
 new file mode 100644
-index 00000000..468593c0
+index 00000000..3a3957fa
 --- /dev/null
 +++ b/userland/vkeyboard/VKeyPanelController.m
-@@ -0,0 +1,1100 @@
+@@ -0,0 +1,1126 @@
 +// SPDX-License-Identifier: BSD-2-Clause-Patent
 +#import "VKeyPanelController.h"
 +#import "VKeyOverlaySpace.h"
@@ -15885,7 +15887,8 @@ index 00000000..468593c0
 +    BOOL _openedAutomatically;
 +    BOOL _externalKeyboard;
 +    BOOL _silenceOnExternal;
-+    BOOL _manualOverride;   // v102: manual enable wins over auto-close (persisted)
++    BOOL _enabled;          // v103: master switch, persisted (VKeyEnabled, default YES)
++    BOOL _manualOverride;   // v103: in-memory only: explicit manual summon while an external keyboard is connected
 +    NSTimer *_autoHideTimer;
 +    NSUInteger _visibilityGeneration;
 +    NSUInteger _pendingCursorTaps;
@@ -15982,6 +15985,7 @@ index 00000000..468593c0
 +        _inputBadge = [bridge currentInputSourceBadge] ?: @"EN";
 +        _splitBottomOffset = 18.0;
 +        _showCapsuleWhenHidden = YES;
++        _enabled = YES;
 +        [self loadSavedState];
 +        [self createPanels];
 +        [self applyTheme];
@@ -16001,7 +16005,9 @@ index 00000000..468593c0
 +    if ([ud objectForKey:@"VKeyShowCapsule"]) {
 +        _showCapsuleWhenHidden = [ud boolForKey:@"VKeyShowCapsule"];
 +    }
-+    _manualOverride = [ud boolForKey:@"VKeyManualOverrideExternal"];
++    if ([ud objectForKey:@"VKeyEnabled"]) {
++        _enabled = [ud boolForKey:@"VKeyEnabled"];
++    }
 +    if ([ud objectForKey:@"VKeyFloatX"] && [ud objectForKey:@"VKeyFloatY"]) {
 +        _floatingOrigin = NSMakePoint([ud doubleForKey:@"VKeyFloatX"], [ud doubleForKey:@"VKeyFloatY"]);
 +        _hasFloatingOrigin = YES;
@@ -16021,7 +16027,7 @@ index 00000000..468593c0
 +    [ud setInteger:_theme forKey:@"VKeyTheme"];
 +    [ud setInteger:_shortcutPage forKey:@"VKeyShortcutPage"];
 +    [ud setBool:_showCapsuleWhenHidden forKey:@"VKeyShowCapsule"];
-+    [ud setBool:_manualOverride forKey:@"VKeyManualOverrideExternal"];
++    [ud setBool:_enabled forKey:@"VKeyEnabled"];
 +    if (_hasFloatingOrigin) {
 +        [ud setDouble:_floatingOrigin.x forKey:@"VKeyFloatX"];
 +        [ud setDouble:_floatingOrigin.y forKey:@"VKeyFloatY"];
@@ -16202,18 +16208,30 @@ index 00000000..468593c0
 +    [_capsulePanel setFrameOrigin:_capsuleOrigin];
 +}
 +
-+- (BOOL)manualOverride { return _manualOverride; }
++- (BOOL)enabled { return _enabled; }
 +
-+// v102: the auto-close applies only while the user has not manually
-+// enabled the keyboard over a connected physical/Bluetooth keyboard.
++- (void)setEnabled:(BOOL)enabled {
++    if (_enabled == enabled) return;
++    _enabled = enabled;
++    if (!enabled) {
++        _manualOverride = NO;
++        if (self.visible) [self hideManual:NO];
++    }
++    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:@"VKeyEnabled"];
++    [self updateCapsuleVisibility];
++    if (self.onSettingsChanged) self.onSettingsChanged();
++}
++
++// v103: an external (cover, USB or Bluetooth) keyboard always blocks every
++// automatic popup. A manual summon (menu) may still show the panel for the
++// current session, but it never re-enables auto-popup and is never persisted.
 +- (BOOL)silencedByExternal {
-+    return _externalKeyboard && !_manualOverride;
++    return _externalKeyboard;
 +}
 +
 +- (void)setManualOverride:(BOOL)override {
 +    if (_manualOverride == override) return;
 +    _manualOverride = override;
-+    [NSUserDefaults.standardUserDefaults setBool:override forKey:@"VKeyManualOverrideExternal"];
 +    if (self.onSettingsChanged) self.onSettingsChanged();
 +}
 +
@@ -16222,8 +16240,8 @@ index 00000000..468593c0
 +        [_capsulePanel orderOut:nil];
 +        return;
 +    }
-+    BOOL silenced = [self silencedByExternal]; // v89 auto-close, v102 manual enable wins
-+    if (_bridge.hidConnected && !self.visible && _showCapsuleWhenHidden && !silenced) {
++    // v103: no capsule when the keyboard is switched off or a physical keyboard is connected.
++    if (_enabled && !_externalKeyboard && _bridge.hidConnected && !self.visible && _showCapsuleWhenHidden) {
 +        NSScreen *scr = [self activeScreen];
 +        NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0, 0, 1440, 900);
 +        if (!_hasCapsuleOrigin) {
@@ -16271,7 +16289,8 @@ index 00000000..468593c0
 +
 +
 +- (void)showAutomatic:(BOOL)automatic {
-+    if ([self silencedByExternal]) return;
++    if (!_enabled) return;
++    if (automatic && [self silencedByExternal]) return;
 +    if (!_bridge.hidConnected) return;
 +    [_autoHideTimer invalidate];
 +    _autoHideTimer = nil;
@@ -16325,14 +16344,15 @@ index 00000000..468593c0
 +}
 +
 +- (void)show {
++    if (!_enabled) return;
 +    // v97: manual summon (capsule/menu) re-enumerates first, so a
 +    // just-unplugged cover does not leave the entry dead on a stale
 +    // cached external-keyboard flag.
 +    [self handleExternalKeyboard:[_bridge refreshExternalKeyboardNow]
 +                  silenceEnabled:YES];
-+    // v102: summoning by hand (capsule / input-menu settings) while a
-+    // physical keyboard is connected is an explicit manual enable: it
-+    // sticks (persisted) until manual close or unplug.
++    // v103: an explicit summon while a physical keyboard is connected shows
++    // the panel for this session only; it is not persisted and never lets
++    // focus auto-popup reopen it.
 +    if (_externalKeyboard) [self setManualOverride:YES];
 +    [self showAutomatic:NO];
 +}
@@ -16446,6 +16466,10 @@ index 00000000..468593c0
 +}
 +
 +- (void)handleEditableFocus:(BOOL)editable secure:(BOOL)secure autoPopupEnabled:(BOOL)autoPopup newFocus:(BOOL)newFocus {
++    if (!_enabled) {
++        if (self.visible) [self hideManual:NO];
++        return;
++    }
 +    if (_loginPresentation) {
 +        // Lock/login: a connected physical keyboard means no auto-open,
 +        // whatever the silence preference says (that preference is about
@@ -16467,7 +16491,9 @@ index 00000000..468593c0
 +        return;
 +    }
 +    if ([self silencedByExternal]) {
-+        if (self.visible) [self hideManual:NO];
++        // v103: never auto-pop while an external keyboard is connected; a
++        // panel the user summoned by hand stays until it is dismissed.
++        if (self.visible && !_manualOverride) [self hideManual:NO];
 +        return;
 +    }
 +    if (!autoPopup && !secure) return;
@@ -16500,9 +16526,11 @@ index 00000000..468593c0
 +- (void)handleExternalKeyboard:(BOOL)connected silenceEnabled:(BOOL)silence {
 +    _externalKeyboard = connected;
 +    _silenceOnExternal = silence;
-+    (void)silence; // v89: auto-close is not a preference; v102 manual enable is the only override
-+    if (!connected) [self setManualOverride:NO];   // v102: unplug restores automatic behaviour
-+    if ([self silencedByExternal] && self.visible) {
++    (void)silence; // v89/v103: auto-close is not a preference
++    // v103: connecting or unplugging a keyboard resets the session-only
++    // manual summon; connecting always closes a visible panel and capsule.
++    [self setManualOverride:NO];
++    if (self.visible && ([self silencedByExternal] || !_enabled)) {
 +        [self hideManual:NO];
 +    }
 +    [self updateCapsuleVisibility];
@@ -18148,10 +18176,10 @@ index 00000000..85bebde6
 +    build(Path(sys.argv[1]))
 diff --git a/userland/vkeyboard/main.m b/userland/vkeyboard/main.m
 new file mode 100644
-index 00000000..4ff6a47b
+index 00000000..1f9ca5a6
 --- /dev/null
 +++ b/userland/vkeyboard/main.m
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,535 @@
 +// SPDX-License-Identifier: BSD-2-Clause-Patent
 +// ErhaiVKeyboard entry point and menu bar controller.
 +#import <AppKit/AppKit.h>
@@ -18262,6 +18290,7 @@ index 00000000..4ff6a47b
 +
 +- (void)refreshLockKeyboard {
 +    if (![self presentationActive] || _displayAsleep) return;
++    if (!_panels.enabled) return;
 +    if (!_bridge.hidConnected) return;
 +    // Lock/login with a physical keyboard: never auto-open, regardless of
 +    // the silence preference (unlocked behaviour). No physical keyboard:
@@ -18348,6 +18377,14 @@ index 00000000..4ff6a47b
 +    if (![ud boolForKey:@"VKeyDefaultsMigratedV89"]) {
 +        [ud removeObjectForKey:@"VKeySilenceExternal"];
 +        [ud setBool:YES forKey:@"VKeyDefaultsMigratedV89"];
++    }
++    // v103: the old persisted manual override let the keyboard auto-open
++    // again over a connected physical/Bluetooth keyboard; drop it once. The
++    // master switch (VKeyEnabled) is the only supported preference now.
++    if (![ud boolForKey:@"VKeyDefaultsMigratedV103"]) {
++        [ud removeObjectForKey:@"VKeyManualOverrideExternal"];
++        [ud removeObjectForKey:@"VKeySilenceExternal"];
++        [ud setBool:YES forKey:@"VKeyDefaultsMigratedV103"];
 +    }
 +    if (![ud boolForKey:@"VKeyDefaultsMigratedV66"]) {
 +        for (NSString *key in @[@"VKeyAutoPopup", @"VKeySilenceExternal", @"VKeyShowCapsule",
@@ -18578,10 +18615,11 @@ index 00000000..4ff6a47b
 +    [_menu removeAllItems];
 +    [_menu addItem:[self item:@"虚拟键盘设置" action:NULL tag:0 state:NO]];
 +    [_menu addItem:[NSMenuItem separatorItem]];
-+    [_menu addItem:[self item:(_panels.visible ? @"隐藏虚拟键盘"
-+                                : _bridge.hasExternalKeyboard ? @"显示虚拟键盘（手动启用，连接实体键盘时保持）"
++    [_menu addItem:[self item:@"启用虚拟键盘" action:@selector(toggleEnabled:) tag:0 state:_panels.enabled]];
++    [_menu addItem:[self item:(!_panels.enabled ? @"虚拟键盘已停用"
++                                : _panels.visible ? @"隐藏虚拟键盘"
 +                                : @"显示虚拟键盘")
-+                       action:@selector(toggleKeyboard:) tag:0 state:NO]];
++                       action:(_panels.enabled ? @selector(toggleKeyboard:) : NULL) tag:0 state:NO]];
 +    [_menu addItem:[NSMenuItem separatorItem]];
 +
 +    [_menu addItem:[self item:@"停靠全宽 (Docked)" action:@selector(selectMode:)
@@ -18608,20 +18646,17 @@ index 00000000..4ff6a47b
 +    }
 +    [_menu addItem:[self item:@"隐藏时显示右下角呼出胶囊" action:@selector(toggleCapsule:)
 +                          tag:0 state:_panels.showCapsuleWhenHidden]];
-+    // v96: no fake switch for the auto-close itself. v102: a manual
-+    // enable (above) overrides it until manual close or unplug; state
-+    // which of the two is in force.
-+    [_menu addItem:[self item:(_panels.manualOverride
-+                                    ? @"已手动启用（实体键盘连接时保持开启）"
-+                                    : @"连接实体键盘时自动关闭（手动启用优先）")
-+                        action:NULL tag:0 state:_panels.manualOverride]];
++    // v103: an external (cover/Bluetooth/USB) keyboard always closes the
++    // keyboard and blocks automatic popup; manual summon stays session-only.
++    [_menu addItem:[self item:@"连接实体键盘时自动关闭并隐藏" action:NULL tag:0 state:NO]];
 +    [_menu addItem:[NSMenuItem separatorItem]];
 +
 +    [_menu addItem:[self item:_bridge.statusSummary action:NULL tag:0 state:NO]];
-+    [_menu addItem:[self item:[NSString stringWithFormat:@"诊断：自动弹出%@ · 胶囊%@ · 实体键盘时%@",
++    [_menu addItem:[self item:[NSString stringWithFormat:@"诊断：启用%@ · 自动弹出%@ · 胶囊%@ · 实体键盘%@",
++                                _panels.enabled ? @"开" : @"关",
 +                                _autoPopup ? @"开" : @"关",
 +                                _panels.showCapsuleWhenHidden ? @"开" : @"关",
-+                                _panels.manualOverride ? @"手动保持" : @"自动关闭"]
++                                _bridge.hasExternalKeyboard ? @"已连接" : @"未连接"]
 +                       action:NULL tag:0 state:NO]];
 +    [_menu addItem:[self item:(_bridge.hasExternalKeyboard ? @"实体键盘：已连接" : @"实体键盘：未连接")
 +                       action:NULL tag:0 state:NO]];
@@ -18646,6 +18681,12 @@ index 00000000..4ff6a47b
 +}
 +- (void)selectMode:(NSMenuItem *)sender { _panels.mode = (VKeyMode)sender.tag; }
 +- (void)selectTheme:(NSMenuItem *)sender { _panels.theme = (VKeyTheme)sender.tag; }
++- (void)toggleEnabled:(id)sender {
++    (void)sender;
++    _panels.enabled = !_panels.enabled;
++    if (_panels.enabled) [_bridge refreshFrontmostApp];
++    [self rebuildMenu];
++}
 +- (void)toggleAutoPopup:(id)sender {
 +    (void)sender;
 +    _autoPopup = !_autoPopup;
@@ -18709,10 +18750,10 @@ index 00000000..f8aa6496
 +</plist>
 diff --git a/userland/vkeyboard/tests/test_vkeyboard_contract.py b/userland/vkeyboard/tests/test_vkeyboard_contract.py
 new file mode 100644
-index 00000000..8219e69d
+index 00000000..56396b73
 --- /dev/null
 +++ b/userland/vkeyboard/tests/test_vkeyboard_contract.py
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,148 @@
 +#!/usr/bin/env python3
 +# SPDX-License-Identifier: BSD-2-Clause-Patent
 +"""Source contract for the v66 virtual-keyboard enablement fixes.
@@ -18808,48 +18849,55 @@ index 00000000..8219e69d
 +
 +
 +    def test_physical_keyboard_closes_whole_vkeyboard(self):
-+        # v89 field video: cover keyboard connected, white panel still up.
-+        # Suppression must not depend on the silence preference, capsule
-+        # included; disconnect restores the capsule entry only.
-+        # v102: a manual enable overrides the auto-close (see below), so
-+        # every gate goes through silencedByExternal, never the raw flag
-+        # outside the lock/login branch.
++        # v103: any external (cover/USB/Bluetooth) keyboard hard-blocks
++        # automatic popup, hides the panel and capsule, and no persisted
++        # override can re-enable auto-open.
 +        panel = (ROOT / 'VKeyPanelController.m').read_text()
-+        self.assertIn('BOOL silenced = [self silencedByExternal];', panel)
-+        self.assertIn('return _externalKeyboard && !_manualOverride;', panel)
++        silenced = panel.split('- (BOOL)silencedByExternal {', 1)[1].split('\n}', 1)[0]
++        self.assertIn('return _externalKeyboard;', silenced)
++        self.assertNotIn('manualOverride', silenced)
++        self.assertIn('if (_enabled && !_externalKeyboard && _bridge.hidConnected && !self.visible && _showCapsuleWhenHidden) {', panel)
 +        self.assertNotIn('_externalKeyboard && _silenceOnExternal', panel)
-+        show = panel.split('- (void)showAutomatic:(BOOL)automatic {', 1)[1][:200]
-+        self.assertIn('if ([self silencedByExternal]) return;', show)
++        show = panel.split('- (void)showAutomatic:(BOOL)automatic {', 1)[1][:220]
++        self.assertIn('if (!_enabled) return;', show)
++        self.assertIn('if (automatic && [self silencedByExternal]) return;', show)
 +        bridge = (ROOT / 'VKeyHidBridge.m').read_text()
 +        self.assertIn('CFNumberGetTypeID()', bridge.split('erhai-keyboard-attached')[1][:600])
 +
-+    def test_manual_enable_wins_over_auto_close(self):
-+        # v102: manual summon while a physical keyboard is connected sets a
-+        # persisted override; manual close and unplug both restore the
-+        # automatic behaviour; lock/login still never auto-opens.
++    def test_manual_summon_never_lets_auto_popup_back(self):
++        # v103: manual summon while an external keyboard is connected is
++        # session-only (never persisted); focus auto-popup still checks
++        # silencedByExternal first and stays blocked.
 +        panel = (ROOT / 'VKeyPanelController.m').read_text()
-+        show = panel.split('- (void)show {', 1)[1].split('\n- (void)raiseIfVisible', 1)[0]
-+        self.assertIn('if (_externalKeyboard) [self setManualOverride:YES];', show)
-+        hide = panel.split('- (void)hideManual:(BOOL)manual {', 1)[1][:400]
-+        self.assertIn('[self setManualOverride:NO];', hide)
-+        ext = panel.split('- (void)handleExternalKeyboard:', 1)[1].split('\n- (void)teardown', 1)[0]
-+        self.assertIn('if (!connected) [self setManualOverride:NO];', ext)
-+        self.assertIn('VKeyManualOverrideExternal', panel)
++        self.assertNotIn('VKeyManualOverrideExternal', panel.split('- (void)loadSavedState', 1)[1].split('- (void)saveState', 1)[0])
++        self.assertNotIn('setBool:_manualOverride forKey', panel)
 +        focus = panel.split('handleEditableFocus:', 1)[1].split('\n- (void)handleExternalKeyboard', 1)[0]
-+        login = focus.split('if (_loginPresentation) {', 1)[1]
-+        self.assertIn('if (_externalKeyboard) {', login)  # lock unchanged
 +        self.assertIn('if ([self silencedByExternal]) {', focus)
-+
-+    def test_no_fake_silence_switch(self):
-+        # v96: auto-close is not a preference toggle. v102: the menu states
-+        # auto-close vs manual-override, and the stored silence preference
-+        # is still not honoured.
++        login = focus.split('if (_loginPresentation) {', 1)[1]
++        self.assertLess(login.index('if (_externalKeyboard)'), login.index('showAutomatic'))
++        ext = panel.split('- (void)handleExternalKeyboard:', 1)[1].split('\n- (void)teardown', 1)[0]
++        self.assertIn('[self setManualOverride:NO];', ext)
++        self.assertIn('if (self.visible && ([self silencedByExternal] || !_enabled)) {', ext)
 +        main = (ROOT / 'main.m').read_text()
-+        self.assertNotIn('toggleSilence', main)
-+        self.assertIn('连接实体键盘时自动关闭（手动启用优先）', main)
-+        self.assertIn('_silenceOnExternal = YES;', main)
++        self.assertIn('VKeyDefaultsMigratedV103', main)
++        self.assertIn('removeObjectForKey:@"VKeyManualOverrideExternal"', main)
++
++    def test_master_enabled_switch(self):
++        # v103: 虚拟键盘设置 gets a persisted 启用虚拟键盘 switch; disabled
++        # hides panel + capsule and gates lock/login auto-popup too.
++        main = (ROOT / 'main.m').read_text()
++        self.assertIn('@"启用虚拟键盘"', main)
++        self.assertIn('@selector(toggleEnabled:)', main)
++        self.assertIn('_panels.enabled = !_panels.enabled;', main)
++        refresh = main.split('- (void)refreshLockKeyboard {', 1)[1].split('\n}', 1)[0]
++        self.assertIn('if (!_panels.enabled) return;', refresh)
++        panel = (ROOT / 'VKeyPanelController.m').read_text()
++        self.assertIn('forKey:@"VKeyEnabled"', panel)
++        self.assertIn('- (void)setEnabled:(BOOL)enabled {', panel)
++        focus = panel.split('handleEditableFocus:', 1)[1]
++        self.assertLess(focus.index('if (!_enabled) {'), focus.index('if (_loginPresentation) {'))
 +        readme = (ROOT / 'README.md').read_text()
-+        self.assertNotIn('opt-in (menu toggle', readme)
++        self.assertIn('启用虚拟键盘', readme)
 +
 +
 +if __name__ == '__main__':
