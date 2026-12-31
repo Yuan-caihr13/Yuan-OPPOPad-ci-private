@@ -72,10 +72,10 @@ jobs:
           git clone https://github.com/yzddmr6/onepluspad-2pro-macos.git src
           cd src
           git checkout f54fbf6c57a8a744725562eb211d82712d6c9869  # upstream v1.2.0
-          if [ -f ../priv/ci-v110.patch ]; then
-            cp ../priv/ci-v110.patch "$RUNNER_TEMP/ci-v110.patch"
-          else
+          if [ -f ../priv/ci-v110.part01 ]; then
             cat ../priv/ci-v110.part* > "$RUNNER_TEMP/ci-v110.patch"
+          else
+            cp ../priv/ci-v110.patch "$RUNNER_TEMP/ci-v110.patch"
           fi
           sha256sum "$RUNNER_TEMP/ci-v110.patch"
           git apply "$RUNNER_TEMP/ci-v110.patch"
