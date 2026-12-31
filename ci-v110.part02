@@ -2416,10 +2416,22 @@ index f213829e..0ccc6e1f 100644
  }
  
 diff --git a/tools/build b/tools/build
-index a9d3c428..d7394fed 100755
+index a9d3c428..d65f391a 100755
 --- a/tools/build
 +++ b/tools/build
-@@ -954,11 +954,12 @@ def build_firmware(output, inputs, src, esp):
+@@ -49,7 +49,10 @@ def stage_file(pin, inputs, destination):
+         shutil.copyfile(source, destination)
+     else:
+         try:
+-            with urllib.request.urlopen(pin['url'], timeout=60) as stream, destination.open('wb') as output:
++            # Cloudflare in front of ports/archive.ubuntu.com answers 403 to
++            # urllib's default User-Agent (Python-urllib/3.x), so name ourselves.
++            request = urllib.request.Request(pin['url'], headers={'User-Agent': 'erhai-build/1'})
++            with urllib.request.urlopen(request, timeout=60) as stream, destination.open('wb') as output:
+                 shutil.copyfileobj(stream, output)
+         except OSError as error:
+             sys.exit(f'{error}\nSupply the pinned input at {source}')
+@@ -954,11 +957,12 @@ def build_firmware(output, inputs, src, esp):
      jobs = build_jobs()
      run('docker', 'run', '--rm', '--platform', 'linux/amd64', '--network', 'none', '--user', f'{os.getuid()}:{os.getgid()}',
          '--memory', '14g', '--memory-swap', '20g', '--cpus', jobs, '-v', f'{build}:/build',
@@ -2434,7 +2446,7 @@ index a9d3c428..d7394fed 100755
          completed_stamp = Path(publication) / stamp.name
          completed_stamp.write_text(version)
          stamp.unlink(missing_ok=True)
-@@ -1030,7 +1031,10 @@ def boot_parts_version():
+@@ -1030,7 +1034,10 @@ def boot_parts_version():
      panel = board()['display']['panel']['power']['reset_gpio']
      return product_key([PIN['container']['image'], firmware_version(True), panel], REPO / 'tools/boot-build-kc.py',
                         REPO / 'tools/boot-build-diagnostics.py', REPO / 'boot/darwin/shim.c', REPO / 'boot/diagnostic',
@@ -2446,7 +2458,7 @@ index a9d3c428..d7394fed 100755
  
  
  def boot_parts(output, inputs):
-@@ -1408,7 +1412,10 @@ def bundle(output, inputs, layout, recipe=None, esp_files=None, dry_run=False, d
+@@ -1408,7 +1415,10 @@ def bundle(output, inputs, layout, recipe=None, esp_files=None, dry_run=False, d
          step('XNU kernel update', python, __file__, 'kernel-update', '--inputs', inputs, '--output', output)
      if installer_image is None:
          installer_image = output / 'ram-installer/installer.img'
