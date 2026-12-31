@@ -1,0 +1,21 @@
+diff --git a/drivers/soc/display/NativeGopDisplay/NativeGopDisplay.cpp b/drivers/soc/display/NativeGopDisplay/NativeGopDisplay.cpp
+index 1dd8dfa2..dd99bfdc 100644
+--- a/drivers/soc/display/NativeGopDisplay/NativeGopDisplay.cpp
++++ b/drivers/soc/display/NativeGopDisplay/NativeGopDisplay.cpp
+@@ -482,6 +482,7 @@ private:
+     const OSSymbol *fDpuFlipSymbol;
+     uint64_t fLayout;                 // the last flipped format logged, how many were, and how many refusals
+     unsigned fLayouts, fRefusals;
++    unsigned fFlipRefusals = 0;       // v82 consecutive transient flip refusals
+     uint64_t fDpuLookupNext;          // mach time of the next lookup while none was found
+     IOSurface *fFlippedSurface = nullptr;         // copy thread: last flipped base surface (retained while DPU scans it)
+     gopcompose::BaseGeometry fFlippedGeometry{};  // copy thread: geometry used when fFlippedSurface was flipped
+@@ -506,6 +507,8 @@ private:
+     IOInterruptEventSource *fVsyncEvent = nullptr;
+     bool fDpuVsyncRegistered = false;
+     bool fHwVsyncLive = false;
++    uint64_t fVsyncQueryNext = 0;     // mach time: the next registered-state query (ensureDpuVsync throttles to 50 ms)
++    uint64_t fVsyncActivityNext = 0;  // mach time: the next keep-alive (dpuVsyncActivity throttles to 500 ms of the 5 s off delay)
+     // We dispatch VBL ourselves, bypassing IOMobileFramebufferLegacy::note_vbl_ISR. Like that ISR,
+     // sample get_current_absolute_time at the edge for FrameInfo, independently of VSync subscribers.
+     uint64_t fFrameVblCont = 0;
