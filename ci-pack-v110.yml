@@ -49,8 +49,13 @@ jobs:
           git clone https://github.com/yzddmr6/onepluspad-2pro-macos.git src
           cd src
           git checkout f54fbf6c57a8a744725562eb211d82712d6c9869  # upstream v1.2.0
-          sha256sum ../priv/ci-v110.patch
-          git apply ../priv/ci-v110.patch
+          if [ -f ../priv/ci-v110.patch ]; then
+            cp ../priv/ci-v110.patch "$RUNNER_TEMP/ci-v110.patch"
+          else
+            cat ../priv/ci-v110.part* > "$RUNNER_TEMP/ci-v110.patch"
+          fi
+          sha256sum "$RUNNER_TEMP/ci-v110.patch"
+          git apply "$RUNNER_TEMP/ci-v110.patch"
           git status --porcelain | head -20
           cat VERSION || true
       - name: download SDKs
