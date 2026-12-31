@@ -13,12 +13,35 @@ jobs:
     steps:
       - name: find SDKs
         run: |
-          MACSDK=/Applications/Xcode_26.1.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.1.sdk
-          IOSSDK=/Applications/Xcode_26.5.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk
-          [ -d "$MACSDK" ] || { echo "MacOSX26.1.sdk not found"; exit 1; }
-          [ -d "$IOSSDK" ] || { echo "iPhoneOS26.5.sdk not found"; exit 1; }
+          set -euo pipefail
+          shopt -s nullglob
+          find_sdk() {
+            local name="$1" platform="$2" app sdk
+            for sdk in /Applications/Xcode*.app/Contents/Developer/Platforms/"$platform".platform/Developer/SDKs/"$name" \
+                       /Library/Developer/CommandLineTools/SDKs/"$name" \
+                       /Applications/Xcode.app/Contents/Developer/Platforms/"$platform".platform/Developer/SDKs/"$name"; do
+              if [ -d "$sdk" ]; then echo "$sdk"; return 0; fi
+            done
+            return 1
+          }
+          MACSDK=$(find_sdk MacOSX26.1.sdk MacOSX || true)
+          IOSSDK=$(find_sdk iPhoneOS26.5.sdk iPhoneOS || true)
+          if [ -z "$MACSDK" ] || [ -z "$IOSSDK" ]; then
+            echo "Required SDK missing: MacOSX26.1.sdk=[${MACSDK:-missing}] iPhoneOS26.5.sdk=[${IOSSDK:-missing}]"
+            echo "Installed Xcodes and SDKs:"
+            for app in /Applications/Xcode*.app; do
+              echo "  $app"
+              ls "$app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs" 2>/dev/null | sed 's/^/    MacOSX: /' || true
+              ls "$app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs" 2>/dev/null | sed 's/^/    iPhoneOS: /' || true
+            done
+            xcode-select -p || true
+            exit 1
+          fi
+          echo "MACSDK=$MACSDK"
+          echo "IOSSDK=$IOSSDK"
           shasum -a 256 "$MACSDK/SDKSettings.json" "$IOSSDK/SDKSettings.json"
           mkdir -p "$RUNNER_TEMP/sdk-out"
+          rm -rf "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk" "$RUNNER_TEMP/sdk-out/iPhoneOS26.5.sdk"
           ditto "$MACSDK" "$RUNNER_TEMP/sdk-out/MacOSX26.1.sdk"
           ditto "$IOSSDK" "$RUNNER_TEMP/sdk-out/iPhoneOS26.5.sdk"
           tar -czf "$RUNNER_TEMP/sdk-out/sdk.tar.gz" -C "$RUNNER_TEMP/sdk-out" MacOSX26.1.sdk iPhoneOS26.5.sdk
