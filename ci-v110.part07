@@ -1,0 +1,13 @@
+diff --git a/drivers/soc/gpu/Sm8750Gpu/adreno830/A830Dcvs.cpp b/drivers/soc/gpu/Sm8750Gpu/adreno830/A830Dcvs.cpp
+index 4c4adbad..a4bf2b18 100644
+--- a/drivers/soc/gpu/Sm8750Gpu/adreno830/A830Dcvs.cpp
++++ b/drivers/soc/gpu/Sm8750Gpu/adreno830/A830Dcvs.cpp
+@@ -205,7 +205,7 @@ void A830Dcvs::noteFrame(uint64_t since,uint64_t done,uint64_t due,uint64_t peri
+      * window spent one to two refreshes at the clock that just missed. No wake when the ask is already met,
+      * or when a ceiling (thermal/profile/boost cap) holds the level below it -- then every late frame would
+      * wake the thread to vote the same capped level. Fixed mode has no governor ask to apply. */
+-    if(config_.governor && ask>ran && level<ceiling())env_.wake(env_.context);
++    if(config_.governor && ask>ran && level<ceiling())power_->wakeService();
+ #if !defined(GPU_HOST_TEST)
+     if(ran && done>since && due>since)
+         erhaiTrace(&erhai_trace_gpu,kErhaiTraceGpuFrame,ran/1000,uint32_t((done-since)/1000),uint32_t((due-since)/1000));
