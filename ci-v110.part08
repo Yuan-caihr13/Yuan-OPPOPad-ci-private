@@ -1,0 +1,48 @@
+diff --git a/drivers/soc/display/Sm8750Dpu/DpuFlip.h b/drivers/soc/display/Sm8750Dpu/DpuFlip.h
+index 8542b28d..98a26f40 100644
+--- a/drivers/soc/display/Sm8750Dpu/DpuFlip.h
++++ b/drivers/soc/display/Sm8750Dpu/DpuFlip.h
+@@ -1251,18 +1251,6 @@ class Flipper {
+       return refuse(r, kSm8750DpuFlipLatch);
+     }
+     if (const uint32_t u = underruns()) noteUnderrun(u, "at a cursor flip");
+-    if (pureMove) {
+-      const uint64_t work = p0 - t0;
+-      r.result = kSm8750DpuFlipShown;
+-      r.workUs = uint32_t(work);
+-      ++st.cursorFlips;
+-      ++st.cursorOnlyFlips;
+-      ++st.cursorAsyncMoves;
+-      ++st.windowFlips;
+-      st.workUs += work;
+-      summary(false);
+-      return r.result;
+-    }
+     r.latched = 1;
+     r.latchTimeAbs = l.latchTimeAbs;
+     r.latchSeq = l.latchSeq;
+diff --git a/drivers/soc/display/Sm8750Dpu/tests/dpu_flip_host.cpp b/drivers/soc/display/Sm8750Dpu/tests/dpu_flip_host.cpp
+index 86bcfca2..aab04d85 100644
+--- a/drivers/soc/display/Sm8750Dpu/tests/dpu_flip_host.cpp
++++ b/drivers/soc/display/Sm8750Dpu/tests/dpu_flip_host.cpp
+@@ -1411,11 +1411,9 @@ static void testCursorOnlyMoves()
+     q = curOnly(&c0, 260, 340);
+     CHECK(r.f.request(q) == kSm8750DpuFlipShown && q.latched == 1);
+     CHECK(r.dpu.frameCount == frames + 1 && r.f.cursorSlots.pending == -1);
+-    CHECK(r.f.st.cursorAsyncMoves == 0);
+     q = curOnly(&c0, 320, 360);
+     CHECK(r.f.request(q) == kSm8750DpuFlipShown && q.latched == 1 && r.dpu.frameCount == frames + 2);
+     CHECK(r.dpu.rd(kMdp + kPipes[8].base + kOutXy) == ((360u << 16) | 320u));
+-    CHECK(r.f.st.cursorAsyncMoves == 0);
+   }
+   for (int32_t x : {1660, 2300}) {   // across the seam, then purely in DMA5: staging changes wait for the latch
+     const uint32_t frames = r.dpu.frameCount;
+@@ -1440,7 +1438,7 @@ static void testCursorOnlyMoves()
+     q.cursor = curReq(&c0, 2260, 380);
+     CHECK(r.f.request(q) == kSm8750DpuFlipShown && q.latched == 1 && r.dpu.frameCount == armed + 1);
+     CHECK(r.f.cursorSlots.pending == -1 && r.f.cursorCurrent.sameGeometry(r.f.cursorProgrammed));
+-    CHECK(r.f.st.cursorAsyncMoves == 0 && r.f.st.lateLatches == 0);
++    CHECK(r.f.st.lateLatches == 0);
+   }
+ 
+   // A second hide matches the programmed cursor, but the old slot is still on screen.
