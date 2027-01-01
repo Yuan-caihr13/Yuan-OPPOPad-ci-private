@@ -1,0 +1,480 @@
+diff --git a/drivers/soc/power/ChargeControls.h b/drivers/soc/power/ChargeControls.h
+index 02e9a84a..a65e2182 100644
+--- a/drivers/soc/power/ChargeControls.h
++++ b/drivers/soc/power/ChargeControls.h
+@@ -3,13 +3,13 @@
+ // is judged by the credentials of its task (CallerPrivilege.h), never by its name:
+ // - erhai-charge-limit (0, or 55..100 %): root, or the user logged in at the console, as for the boot mailbox's
+ //   request-next: the limit is the device owner's choice, made from the owner's login session.
+-// - erhai-input-suspend (seconds, 0 ends it): root only. It holds the charger input off so that a test over a USB cable
+-//   runs on the battery. The driver ends it by itself and keeps the system awake until then: the test may be what fails.
++// - erhai-bypass (0, or 20/40/60/80 %): root or console user, like the limit.
++// - erhai-input-suspend (0 or 1): root only. It holds the charger input off so that a power measurement over a USB
++//   cable runs on the battery; nothing outside such a test sets it.
+ // A request is judged whole before anything changes: a key the caller may not set, or a bad value, refuses all of it.
+ #pragma once
+ #include <stdint.h>
+ #include "ChargeModel.h"
+-#include "PowerValues.h"
+ #include "../../common/privilege/CallerPrivilege.h"
+ 
+ namespace erhaipower {
+@@ -18,19 +18,6 @@ struct ControlRequest {
+     bool limitNumber = false, suspendNumber = false, bypassNumber = false;
+     uint64_t limitValue = 0, suspendValue = 0, bypassValue = 0;
+ };
+-
+-// Set by a caller's thread, read by the worker. Times are of the clock that goes on in a sleep.
+-struct InputHold {
+-    static constexpr uint64_t kMaxSeconds = 12 * 3600;   // a night's test
+-    uint64_t until = 0;
+-    void set(uint64_t seconds, uint64_t nowMs) {
+-        __atomic_store_n(&until, seconds ? nowMs + seconds * 1000 : 0, __ATOMIC_RELAXED);
+-    }
+-    bool held(uint64_t nowMs) const { return nowMs < __atomic_load_n(&until, __ATOMIC_RELAXED); }
+-    // It ends for good before the battery gets to the level where the system goes to its emergency sleep.
+-    void battery(int64_t percent) { if (percent <= kWarnPercent) set(0, 0); }
+-};
+-
+ enum class ControlAnswer { Apply, BadArgument, NotPrivileged };
+ 
+ inline ControlAnswer judgeControls(const ControlRequest &r, CallerPrivilege who) {
+@@ -40,7 +27,9 @@ inline ControlAnswer judgeControls(const ControlRequest &r, CallerPrivilege who)
+     if (r.limit && (!r.limitNumber || r.limitValue > ChargeModel::kLimitMax ||
+                     !ChargeModel::validLimit(unsigned(r.limitValue))))
+         return ControlAnswer::BadArgument;
+-    if (r.suspend && (!r.suspendNumber || r.suspendValue > InputHold::kMaxSeconds)) return ControlAnswer::BadArgument;
++    if (r.suspend && (!r.suspendNumber || r.suspendValue > 1)) return ControlAnswer::BadArgument;
++    if (r.bypass && (!r.bypassNumber || r.bypassValue > 80 ||
++                     !ChargeModel::validBypass(unsigned(r.bypassValue)))) return ControlAnswer::BadArgument;
+     return ControlAnswer::Apply;
+ }
+ }
+diff --git a/drivers/soc/power/ChargeFacts.h b/drivers/soc/power/ChargeFacts.h
+index a5f9ca46..08fd0bc1 100644
+--- a/drivers/soc/power/ChargeFacts.h
++++ b/drivers/soc/power/ChargeFacts.h
+@@ -43,7 +43,8 @@ struct Facts {
+     unsigned limit = 0;              // user end threshold in %, 0 or 55..100
+     unsigned bypass = 0;             // bypass threshold in %, 0 off or 20/40/60/80
+     bool stop = false;               // the driver is stopping
+-    bool inputSuspend = false;       // a test holds the charger input off (ChargeControls.h)
++    bool inputSuspend = false;       // runtime test hold: keep buck input suspended
++    bool sleeping = false;           // system sleep transition in progress: withdraw pump sessions until wake
+     PumpStatus pump;                 // the charge pump session's last report
+     struct { uint32_t seen = 0, mv = 0, ma = 0; } pumpInput; // reported less often than status
+ };
+diff --git a/drivers/soc/power/ChargeModel.h b/drivers/soc/power/ChargeModel.h
+index 86d82b83..7b350e9b 100644
+--- a/drivers/soc/power/ChargeModel.h
++++ b/drivers/soc/power/ChargeModel.h
+@@ -172,11 +172,6 @@ struct ChargeModel {
+     bool computerPort(const Facts &f) const {
+         return classify(f, fixedMv).computerPort && !supply.pump.evidence && !cell.ffc();
+     }
+-    // Asleep, nothing ends a charge at full, follows the temperature regions or gives back an input that a test holds off. A
+-    // computer port, a full or held battery do not need it.
+-    bool needsAwake(const Facts &f) const {
+-        return !f.stop && (f.inputSuspend || (online && !computerPort(f) && !full() && !held));
+-    }
+ 
+     // The channel was rebuilt: the firmware kept its state, the replies were
+     // lost. A write sequence goes on with the step whose answer was lost.
+@@ -205,7 +200,6 @@ struct ChargeModel {
+         const Write w = levers.pending;
+         levers.inFlight = false;
+         last = w; lastResult = result;
+-        if (levers.pumped) { levers.pumped = false; return; }
+         if (!result) {
+             levers.applied[w.lever] = {true, w.value};
+             if (w.lever == Aicl) supply.aiclDone = true;
+@@ -413,16 +407,6 @@ struct ChargeModel {
+         return w;
+     }
+ 
+-    // A pump session in the charger firmware writes through the same channel, when a decision left it free. The session
+-    // keeps its own account of the answers.
+-    Write take(const Write &w) {
+-        if (!w.valid || levers.inFlight || levers.script.active()) return {};
+-        levers.inFlight = levers.pumped = true;
+-        levers.pending = w;
+-        levers.scripted = pendingOffline = false;
+-        return w;
+-    }
+-
+ private:
+     void recordPpsPair() {
+         if (ppsScript != PpsScript::Entry && ppsScript != PpsScript::Request) return;
+diff --git a/drivers/soc/power/ErhaiPower.cpp b/drivers/soc/power/ErhaiPower.cpp
+index 6b92834b..f2cc1a42 100644
+--- a/drivers/soc/power/ErhaiPower.cpp
++++ b/drivers/soc/power/ErhaiPower.cpp
+@@ -7,12 +7,11 @@
+ #include "UsbcObservation.h"
+ #include "UsbcPan.h"
+ #include "ChargeModel.h"
+-#include "PortRole.h"
++#include "OtgSource.h"
+ #include "ChargeControls.h"
+ #include "AppleSMCBridge.h"
+ #include "SmcChargeLimit.h"
+ #include "PumpLink.h"
+-#include "AdspPump.h"
+ #include "PenLink.h"
+ #include "UsbcWake.h"
+ #include <Sm8750PowerContract.h>
+@@ -49,10 +48,17 @@ static Runtime runtime;
+ // Low 32 bits hold the charge limit; high 32 bits hold CHLS byte 1. One atomic
+ // keeps the SMC pair in one snapshot.
+ static uint64_t chargeState;
+-static InputHold inputHold;
++static bool inputSuspend;
++static unsigned bypassThreshold;   // erhai-bypass, default 0 (off), not persisted
+ static bool pdStop;
+ static bool refreshNow;
+-static IOPMDriverAssertionID awake; // keepAwake()
++static bool powerJoined;
++static bool powerSeenOn;       // first setPowerState(kOn) arrived (pre-kOn kOff is not a sleep)
++static bool sleepPending;      // setPowerState(kOff) waiting for bypass exit and buck release
++static bool sleepHeld;         // parked for s2idle until setPowerState(kOn)
++static bool sleepResumed;      // setPowerState(kOn) woke the driver from s2idle
++static uint64_t sleepStartMs;       // uptimeMs() when sleepPending was armed
++static IOPMDriverAssertionID awake; // held while the AP supervises a charge
+ static uint64_t relinkAt, relinkMs; // UCSI quarantine recovery
+ static uint32_t relinks;
+ static IOLock *snapshotLock;
+@@ -73,9 +79,6 @@ struct PumpLinkState {
+     uint32_t powerSeen;             // status and power arrive separately on the same pump thread
+ };
+ static PumpLinkState pumpLink;
+-// With kFirmwarePump, in place of a pump driver (AdspPump.h). The worker's alone.
+-static AdspPump adspPump;
+-static uint8_t adspPumpAnswers;    // of USB property 15 until the one read after the last notification
+ // The pen charger driver's side (PenLink.h). Wake callback uses lock-free atomics like pumpLink;
+ // bridge state lives under runtime.lock and is driven solely by worker().
+ struct PenLinkState {
+@@ -163,11 +166,6 @@ static uint64_t uptimeMs() {
+     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+     return ns / 1000000;
+ }
+-static uint64_t continuousMs() {
+-    uint64_t ns;
+-    absolutetime_to_nanoseconds(mach_continuous_time(), &ns);
+-    return ns / 1000000;
+-}
+ // Time asleep since the last call. uptimeMs() stands still meanwhile, so no deadline or time stamp moves.
+ static uint64_t sleptMs() {
+     static uint64_t seen;
+@@ -224,8 +222,8 @@ extern "C" void erhai_power_pump_sync(const PumpStatus *status, bool recheck, Pu
+     *out = {};
+     out->gaugeAgeMs = UINT32_MAX;
+     if (!lock) return;
+-    IOLockLock(lock);
+     const uint64_t now = uptimeMs();
++    IOLockLock(lock);
+     // A changed report or the session's request runs the model at once (a refresh cycle, then a decision).
+     if (recheck || *status != pumpLink.status) {
+         pumpLink.recheck = true;
+@@ -317,7 +315,7 @@ struct Session {
+ };
+ static Session session;
+ static OtgSource otg;
+-static PortRole portRole;
++constexpr uint32_t kOtgTag = LeverCount + 1;   // charge() tags its writes with the lever, from 1
+ static bool usbDecided;            // the model has decided on the USB fields: its online stands for the source
+ 
+ // v102: sample()/connector() republished ~40 properties per battery cycle,
+@@ -360,11 +358,9 @@ static void number(const char *key, uint64_t value, unsigned bits = 32) {
+     runtime.service->setProperty(key, value, bits);
+ }
+ static void clearMeasurements();
+-static void connector(uint64_t now);
+-static Facts facts(uint64_t now);
+-static void keepAwake(bool want);
++static void connector(uint64_t now) __attribute__((noinline));
++static Facts facts(uint64_t now) __attribute__((noinline)); // v118: split stack frames
+ static void reset(uint32_t epoch, uint32_t pd, bool ready) {
+-    if (!ready) keepAwake(false);   // charge() ends it otherwise, and does not run without the service
+     // A new charger service generation cleared the firmware's own state; a
+     // rebuilt channel only lost the replies in flight.
+     if (pd != session.pd) session.model.firmwareReset();
+@@ -372,11 +368,9 @@ static void reset(uint32_t epoch, uint32_t pd, bool ready) {
+     otg.reset(pd != session.pd);
+     bzero(&session, offsetof(Session, model));
+     relinkAt = 0;
+-    adspPump.reset(); adspPumpAnswers = 0;
+     session.epoch = epoch; session.pd = pd; session.ready = ready;
+     erhai_battery_init(&session.battery);
+     session.battery.external = gaugeAddress ? gaugeFields() : 0;
+-    if (!kFirmwarePump) session.battery.external |= pagani_bm_bit(PbmUsbVooc);
+     if (gaugeAddress) session.battery.external |= gaugeAuthFields();
+     gaugeAuth.publish(session.battery);
+     sm8750_contract_init(&session.contract);
+@@ -411,8 +405,6 @@ static const struct { const char *name; int id; bool signedValue; } measurements
+     {"PackVoltageUV", PbmVoltage, false},
+     {"PackDischargeCurrentUA", PbmCurrent, true},
+     {"PackChargeCounterUAH", PbmChargeCounter, false},
+-    {"PackFullUAH", PbmFull, false},
+-    {"PackDesignUAH", PbmDesign, false},
+     {"PackTemperatureCentiC", PbmTemperature, true},
+     {"BatteryStatus", PbmStatus, false},
+     {"BatteryHealth", PbmHealth, false},
+@@ -455,9 +447,6 @@ static void connector(uint64_t now) {
+     number("UCSITimeouts", c.timeouts); number("UCSIReadReplies", c.read_replies);
+     number("UCSIStatusUptimeMS", c.updated_ms, 64);
+     if (status) {
+-        char line[256];                // the longest text below 230 characters
+-        if (portRole.read(c.connected, c.sink, c.pd, c.status_flags, otg, now, line, sizeof line))
+-            IOLog("ErhaiPower: port: %s\n", line);
+         flag("USBConnected", c.connected); flag("USBSink", c.connected && c.sink);
+         number("USBPowerOperationMode", (c.status_flags >> 16) & 7);
+         number("ActiveRDO", c.rdo);
+@@ -532,42 +521,7 @@ static void dispatchPen(const Frame &f) {
+     if (notify) wakePen();
+ }
+ 
+-static void adspPumpNotified(uint32_t what) {
+-    if (what == PBM_NOTIFY_VOOC_STATUS) {
+-        const PbmState &b = session.battery;
+-        adspPumpAnswers = b.in_flight && b.cursor == PbmUsbVooc ? 2 : 1;
+-    } else if (what == PBM_NOTIFY_VOOC_BUCK_OFF) {
+-        adspPump.buckOff();
+-    } else return;
+-    session.refresh = 0;
+-}
+-static void adspPumpAnswer(uint64_t now) {
+-    if (!adspPumpAnswers || --adspPumpAnswers) return;
+-    const uint32_t raw = uint32_t(session.battery.value[PbmUsbVooc]);
+-    if (raw != adspPump.lastEvent) IOLog("ErhaiPower: fast charge event %#x\n", raw);
+-    adspPump.event(raw, now);
+-}
+-// The session's step before a decision, on the same facts.
+-static void stepAdspPump(Facts &f, uint64_t now) {
+-    AdspPump::Input in;
+-    in.qualified = f.battery.qualified;
+-    in.temp = f.battery.temp; in.soc = int(f.battery.capacity / 100); in.mv = f.battery.mv;
+-    const uint64_t *at = session.readAt;
+-    const uint64_t age = now - (at[PbmTemperature] < at[PbmVoltage] ? at[PbmTemperature] : at[PbmVoltage]);
+-    in.ageMs = age < UINT32_MAX ? uint32_t(age) : UINT32_MAX;
+-    f.pump = adspPump.step(in, session.model.pumpWant, kAdspPump, kCell.overvoltageMv, now);
+-    f.pumpInput = {f.pump.seen, 0, 0};
+-    if (f.pump.delivering && f.usb.ibusKnown && f.usb.ibusUA > 0) {
+-        f.pumpInput.mv = f.usb.vbusUV / 1000; f.pumpInput.ma = uint32_t(f.usb.ibusUA) / 1000;
+-    }
+-    IOLockLock(runtime.lock);
+-    pumpLink.status = f.pump;
+-    pumpLink.power = {f.pumpInput.mv, f.pumpInput.ma, 0};
+-    pumpLink.powerSeen = f.pump.seen;
+-    IOLockUnlock(runtime.lock);
+-}
+-
+-static void dispatch(const Frame &f, uint64_t now) {
++static __attribute__((noinline)) void dispatch(const Frame &f, uint64_t now) {
+     if (f.epoch != session.epoch || f.pd != session.pd || !session.ready) return;
+     if (pbat_le32(f.bytes) == kPenHboostOwner) {
+         dispatchPen(f);
+@@ -602,12 +556,7 @@ static void dispatch(const Frame &f, uint64_t now) {
+             session.readAt[asked] = now;
+             if (asked == PbmUsbVoltage && otg.vbus(uint32_t(b.value[asked]) / 1000, now)) pagani_bm_refresh(&b, 0);
+         }
+-        if (result == PbmNotified) {
+-            session.notified = true;
+-            otg.notified(b.last_notification, now);
+-            if (kFirmwarePump) adspPumpNotified(b.last_notification);
+-        }
+-        if (asked == PbmUsbVooc && session.readAt[asked] == now) adspPumpAnswer(now);
++        if (result == PbmNotified) { session.notified = true; otg.notified(b.last_notification, now); }
+         if (result == PbmEnabled) session.awaitingSubscription = false;
+         if (!responses && b.responses) {
+             flag("FirstScalarReply", true); number("FirstReplyUptimeMS", now, 64);
+@@ -671,8 +620,10 @@ static __attribute__((noinline)) Facts facts(uint64_t now) {
+     f.limit = chargeLimitNow();
+     f.bypass = __atomic_load_n(&bypassThreshold, __ATOMIC_RELAXED);
+     f.stop = __atomic_load_n(&pdStop, __ATOMIC_RELAXED);
+-    if (f.battery.known) inputHold.battery(f.battery.capacity / 100);
+-    f.inputSuspend = inputHold.held(continuousMs());
++    f.inputSuspend = __atomic_load_n(&inputSuspend, __ATOMIC_RELAXED);
++    IOLockLock(runtime.lock);
++    f.sleeping = sleepPending || sleepHeld;
++    IOLockUnlock(runtime.lock);
+     return f;
+ }
+ 
+@@ -757,8 +708,7 @@ static __attribute__((noinline)) void telemetry(uint64_t clock) {
+     if (want.ppsLimitMa) {
+         put("PPSMinMV", want.ppsMinMv); put("PPSMaxMV", want.ppsMaxMv); put("PPSLimitMA", want.ppsLimitMa);
+     }
+-    if (kFirmwarePump) { put("FastChargeEvent", adspPump.lastEvent); put("FastChargeRestarts", adspPump.restarts); }
+-    put("BackoffMS", m.supply.backoffUntil > clock ? m.supply.backoffUntil - clock : 0);
++    put("BackoffMS", m.supply.backoffRemaining(clock));
+     put("Rearms", m.cell.rearms);
+     put("PumpOpenTimeouts", m.pumpOpenTimeouts);
+     put("PumpCloseTimeouts", m.pumpCloseTimeouts);
+@@ -769,21 +719,42 @@ static __attribute__((noinline)) void telemetry(uint64_t clock) {
+     put("LastWriteResult", uint32_t(m.lastResult));
+     put("UCSITimeouts", session.contract.timeouts);
+     put("UCSIRelinks", relinks);
+-    d->setObject("UCSIQuarantined", session.contract.quarantined ? kOSBooleanTrue : kOSBooleanFalse);
+-    d->setObject("OTGRequest", otg.requested() ? kOSBooleanTrue : kOSBooleanFalse);
+-    d->setObject("OTGVbus", otg.powered ? kOSBooleanTrue : kOSBooleanFalse);
+-    d->setObject("InputSuspendRequested", inputHold.held(continuousMs()) ? kOSBooleanTrue : kOSBooleanFalse);
+-    d->setObject("InputSuspended", m.supply.suspended ? kOSBooleanTrue : kOSBooleanFalse);
++    putBool("UCSIQuarantined", session.contract.quarantined);
++    putBool("OTGRequest", otg.requested());
++    putBool("OTGVbus", otg.powered);
++    putBool("InputSuspendRequested", __atomic_load_n(&inputSuspend, __ATOMIC_RELAXED) != 0);
++    putBool("InputSuspended", m.supply.suspended);
++
++    static Entry published[48];
++    static unsigned publishedCount = 0;
++    static uint64_t publishedAt = 0;
++    bool same = publishedCount == count && clock - publishedAt < 30000;
++    for (unsigned i = 0; same && i < count; ++i)
++        same = published[i].key == entries[i].key && published[i].value == entries[i].value &&
++               published[i].isBool == entries[i].isBool;
++    if (same) return;
++
++    OSDictionary *d = OSDictionary::withCapacity(32);
++    if (!d) return;
++    for (unsigned i = 0; i < count; ++i) {
++        if (entries[i].isBool) {
++            d->setObject(entries[i].key, entries[i].value ? kOSBooleanTrue : kOSBooleanFalse);
++        } else if (OSNumber *n = OSNumber::withNumber(entries[i].value, 64)) {
++            d->setObject(entries[i].key, n);
++            n->release();
++        }
++    }
+     runtime.service->setProperty("ChargeModel", d);
+     d->release();
+     for (unsigned i = 0; i < count; ++i) published[i] = entries[i];
+     publishedCount = count;
+     publishedAt = clock;
+ }
+-
+-/* Hold the system awake (ChargeModel::needsAwake). A CPU assertion makes
++/* Hold the system awake while the AP supervises a charge: asleep, nothing
++ * ends it at full or follows the temperature regions. A CPU assertion makes
+  * IOPMrootDomain cancel any sleep transition (checkSystemCanSleep:
+- * kPMCPUAssertion), lid sleep included, and stay in dark wake instead. */
++ * kPMCPUAssertion), lid sleep included, and stay in dark wake instead. A
++ * computer port, a full or held battery do not need it. */
+ static void keepAwake(bool want) {
+     IOPMrootDomain *root = IOService::getPMRootDomain();
+     if (!root || want == (awake != 0)) return;
+@@ -813,17 +784,12 @@ static void publishOtg() {
+ // The firmware's VBUS commands, ahead of charge(): each write goes out as soon as the request in flight is answered.
+ static void supplyPort(uint64_t now) {
+     PbmState &b = session.battery;
+-    if (otg.inFlight && b.last_set_done != session.setDone && b.last_set.tag == otg.kTag) otg.answered(b.last_set_result, now);
++    if (otg.inFlight && b.last_set_done != session.setDone && b.last_set.tag == kOtgTag) otg.answered(b.last_set_result, now);
+     const PumpRoute &r = session.model.supply.pump;
+     const OtgSource::Step step = otg.due(!r.open && !r.closing, now);
+-    if (step && !pagani_bm_set(&b, PBM_OP_USB_SET, OtgSource::property(step), otg.value(step), otg.kTag)) otg.sent(step, now);
++    if (step && !pagani_bm_set(&b, PBM_OP_USB_SET, OtgSource::property(step), otg.value(step), kOtgTag)) otg.sent(step, now);
+     publishOtg();
+ }
+-static void answered(int32_t result, uint64_t now) {
+-    ChargeModel &m = session.model;
+-    if (m.levers.pumped) adspPump.answered(m.levers.pending, !result, now);
+-    m.ack(result, now);
+-}
+ 
+ /* One decision per finished battery manager cycle, never with a write in
+  * flight, and only on a cycle that started after the last write ended. */
+@@ -837,24 +803,31 @@ static __attribute__((noinline)) void charge(uint64_t now) {
+         const LeverAddress &a = leverAddress[m.levers.pending.lever];
+         const bool ours = m.levers.inFlight && w.tag == m.levers.pending.lever + 1 &&
+             w.opcode == a.opcode && w.property == a.property && w.value == m.levers.pending.value;
+-        if (ours) answered(b.last_set_result, now);
++        if (ours) m.ack(b.last_set_result, now);
+         s.decideAfter = b.cycles_done + (b.refresh_wanted ? 2 : 1);
+     }
+     if (m.levers.inFlight || b.queued || b.set_in_flight || s.readingPdos ||
+         b.cycles_done == s.decided || b.cycles_done < s.decideAfter) return;
+     s.decided = b.cycles_done;
+-    Facts f = facts(now);
+-    if (kFirmwarePump) stepAdspPump(f, now);
++    const Facts f = facts(now);
+     const bool wasOnline = m.online;
+-    Write w = m.decide(f, now);
+-    if (kFirmwarePump && !w.valid) w = m.take(adspPump.next(now));
++    // Bypass switched off after holding the cell: renegotiate charging from
++    // scratch instead of resuming the withdrawn votes. Forgetting the
++    // applied levers makes this decide() re-write ICL/FCC/FV/CHG_EN at the
++    // freshly evaluated plan (and the model re-probes a pump protection
++    // latch taken during the withdrawal), so fast charge recovers instead
++    // of staying at the ~25 W buck level until unplug. No write is in
++    // flight here (checked above), so forget() cannot orphan an ack.
++    static bool wasBypassHeld = false;
++    if (wasBypassHeld && !f.bypass) m.levers.forget();
++    const Write w = m.decide(f, now);
++    wasBypassHeld = m.bypassHeld;   // faulted bypass holds too; leaving it renegotiates the same way
+     if (f.usb.known) { usbDecided = true; s.stopped = f.stop; }
+     if (w.valid) {
+         const LeverAddress &a = leverAddress[w.lever];
+-        if (pagani_bm_set(&b, a.opcode, a.property, w.value, w.lever + 1u)) answered(-1, now);
++        if (pagani_bm_set(&b, a.opcode, a.property, w.value, w.lever + 1u)) m.ack(-1, now);
+     }
+-    // Asleep, nothing gives the firmware the temperature: its fast charge is off first.
+-    keepAwake(adspPump.status.end == PumpStatus::Running || m.needsAwake(f));
++    keepAwake(!f.stop && !f.inputSuspend && m.online && !m.computerPort(f) && !m.full() && !m.held);   // held includes bypass
+     if (wasOnline && !m.online) publishLastCharge(m.lastCharge);
+     telemetry(now);
+ }
+@@ -973,7 +946,6 @@ static __attribute__((noinline)) void pump(uint64_t now) {
+         if (n) {
+             if (sm8750_adsp_send(runtime.channel, bytes, n)) pagani_bm_timeout(&b);
+             else {
+-                if (b.set_in_flight) portRole.sent(b.flight, now);
+                 // The vendor kernel waits 2.5 s for the answer to a write.
+                 s.deadline = now + (b.set_in_flight ? 2500 : 1000);
+                 if (s.firstQuery) { s.firstQuery = false; flag("FirstQueryQueued", true); }
+@@ -1019,7 +991,7 @@ static __attribute__((noinline)) void feedPump(uint64_t now) {
+     const bool at5V = session.readAt[PbmUsbVoltage] > busyAt && vbusUV >= int32_t(PumpRoute::idleMinUV) &&
+         vbusUV <= int32_t(PumpRoute::idleMaxUV);
+     const bool written = !m.levers.inFlight && !b.set_in_flight && (!m.online || !m.held || m.levers.same(ChgEn, 0)) &&
+-        (!supply.suspended || inputHold.held(continuousMs()));
++        (!supply.suspended || __atomic_load_n(&inputSuspend, __ATOMIC_RELAXED));
+     feed.inputAt5V = !session.ready || (!busy && written && (!busyAt || at5V));
+     if (feed.inputAt5V) busyAt = 0;
+     IOLockLock(runtime.lock);
+@@ -1216,11 +1188,10 @@ static void worker(void *, wait_result_t) {
+         IOLockUnlock(runtime.lock);
+         if (woke) erhaipower::wake();
+         // A charger plugged in asleep woke the tablet, maybe with its cover closed: no sleep before charge() has decided about it.
+-        if (plugged && ready) keepAwake(true);
++        if (plugged) keepAwake(true);
+         if (dropped) number("DroppedMessages", dropped);
+     }
+ }
+-#ifdef ERHAI_GAUGE_PINS
+ // A board whose live device tree has the gauge: DarwinLoader's /chosen/erhai-battery-gauge, its 7-bit address. Its
+ // fields are the gauge's from then on, unknown when the bus cannot be taken.
+ static void gaugeStart() {
+@@ -1238,7 +1209,6 @@ static void gaugeStart() {
+     else IOLog("ErhaiPower: battery gauge at %#x: the I2C pins do not map; the battery stays unknown\n", address);
+     number("BatteryGaugeAddress", address);
+ }
+-#endif
+ static bool start(IOService *service) {
+     if (runtime.service) return false;
+     runtime.lock = IOLockAlloc();
+@@ -1247,9 +1217,7 @@ static bool start(IOService *service) {
+     PE_parse_boot_argn("erhai-charge-limit", &bootLimit, sizeof(bootLimit));
+     chargeState = packSmcChargeState(validSmcChargeLimit(bootLimit) ? bootLimit : 0, 0);
+     runtime.service = service;
+-#ifdef ERHAI_GAUGE_PINS
+     gaugeStart();
+-#endif
+     session.model.fixedMv = ERHAI_FIXED_PD_MV;
+     session.model.maxInputUA = ERHAI_PD_INPUT_MAX_UA;
+     session.model.pumpSourceUA = ERHAI_PUMP_SOURCE_5V_UA;
+@@ -1356,7 +1324,7 @@ public:
+         case erhaipower::ControlAnswer::BadArgument: return kIOReturnBadArgument;
+         case erhaipower::ControlAnswer::Apply: break;
+         }
+-        if (r.suspend) erhaipower::inputHold.set(r.suspendValue, erhaipower::continuousMs());
++        if (r.suspend) __atomic_store_n(&erhaipower::inputSuspend, r.suspendValue != 0, __ATOMIC_RELAXED);
+         if (r.limit) erhaipower::storeChargeLimit(unsigned(r.limitValue));
+         if (r.bypass) __atomic_store_n(&erhaipower::bypassThreshold, unsigned(r.bypassValue), __ATOMIC_RELAXED);
+         erhaipower::wakeWorker();
