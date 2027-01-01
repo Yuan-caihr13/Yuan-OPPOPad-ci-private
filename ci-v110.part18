@@ -1,0 +1,13 @@
+diff --git a/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp b/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp
+index 6875796e..a2b32370 100644
+--- a/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp
++++ b/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp
+@@ -1244,8 +1244,6 @@ bool leds(uint64_t generation,bool target,bool output) {
+     } else ++session.ledFailures;
+     return true;
+ }
+-// Bounded idle wait when unpowered and waiting on TLMM IRQs (Sm8750Irq.h kWakeLogMs / ErhaiPenCharger.cpp kIdleWaitMs).
+-constexpr unsigned kIdleWaitMs = 60000;
+ IONotifier *gHidMatchedNotifier;
+ 
+ void worker(void *,wait_result_t) {
