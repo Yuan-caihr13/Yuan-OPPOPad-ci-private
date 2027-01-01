@@ -1,0 +1,22 @@
+diff --git a/drivers/soc/camera/CameraStream.h b/drivers/soc/camera/CameraStream.h
+index bf332d58..310c6e93 100644
+--- a/drivers/soc/camera/CameraStream.h
++++ b/drivers/soc/camera/CameraStream.h
+@@ -1188,7 +1188,7 @@ class Stream {
+                               (current.exposure % band) != 0;
+         if (r_.aeVerdict == AeVerdict::none || needSnap) {
+           uint32_t e, g;
+-          if (!aeSplit(f, eCap, next, e, g, band, rear_) ||
++          if (!aeSplit(f, eCap, next, e, g, band) ||
+               ((e != current.exposure || g != current.gain) && !aeApply(e, g))) {
+             fail(kStepL3Stream, StreamFailure::table, "continuous exposure control failed");
+             break;
+@@ -1446,7 +1446,7 @@ class Stream {
+         return true;
+       }
+       uint32_t e = 0, g = 0;
+-      if (!aeSplit(f, eMax(), next, e, g, 0, rear_) || !aeApply(e, g)) {
++      if (!aeSplit(f, eMax(), next, e, g) || !aeApply(e, g)) {
+         r_.aeVerdict = AeVerdict::failed;
+         ops.note("ae: a control write failed (exposure %u gain %u): the stream goes on with the last controls", e, g);
+         return true;
