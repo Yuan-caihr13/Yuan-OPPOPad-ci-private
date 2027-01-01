@@ -1,0 +1,13 @@
+diff --git a/drivers/soc/audio/Sm8750Audio/Sm8750AudioDevice.cpp b/drivers/soc/audio/Sm8750Audio/Sm8750AudioDevice.cpp
+index aa363430..49a22fc9 100644
+--- a/drivers/soc/audio/Sm8750Audio/Sm8750AudioDevice.cpp
++++ b/drivers/soc/audio/Sm8750Audio/Sm8750AudioDevice.cpp
+@@ -673,7 +673,7 @@ uint32_t Sm8750AudioDevice::pullOutput(void *stereo, uint32_t count, uint64_t ho
+     if (isDisplay) {
+         // v96: the display path is NOT S16. ErhaiAudio's Display::fill expects int32 24-in-32 (24 at the
+         // top) and shifts >>8 for the DSP; keep the verbatim copy.
+-        int16_t *buffer = static_cast<int16_t *>(raw);
++        int16_t *buffer = reinterpret_cast<int16_t *>(raw);
+         const uint32_t words = fb / sizeof(int16_t);
+         sm8750_audio_copy_from_ring(to, buffer, ringFrames, uint32_t(pacedDone % ringFrames), count, words);
+         for (uint32_t i = 0; i < count * words; ++i) any |= to[i];
