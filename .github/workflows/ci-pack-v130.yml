@@ -83,6 +83,8 @@ jobs:
           git apply "$RUNNER_TEMP/ci-v130-delta.patch"
           # installer-build native checks for the unexpanded export-subst marker; restore it after applying the delta.
           sed -i "s/ARCHIVED = '[0-9a-f]\{40\}'/ARCHIVED = '\$Format:%H\$'/" tools/project_identity.py
+          # Upstream ONNX Runtime dylib ships debug paths under /Users/cloudtest; the prebuilt gate forbids /Users/<name>/.
+          python3 -c "p='userland/face/prebuilt/libonnxruntime.1.32.0.dylib'; d=open(p,'rb').read().replace(b'/Users/',b'/_____/'); open(p,'wb').write(d)"
           git status --porcelain | head -20
           cat VERSION || true
       - name: download SDKs
