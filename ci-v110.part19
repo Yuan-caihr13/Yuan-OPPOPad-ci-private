@@ -1,0 +1,67 @@
+diff --git a/firmware/boot-manager/unixnu-boot-manager.patch b/firmware/boot-manager/unixnu-boot-manager.patch
+index 5f8e8da5..8a69f8af 100644
+--- a/firmware/boot-manager/unixnu-boot-manager.patch
++++ b/firmware/boot-manager/unixnu-boot-manager.patch
+@@ -978,7 +978,7 @@ index e3e4619..88fb069 100644
+        }
+  
+        if (!UserActive && (RotateMs > 0) && (Count > 1)) {
+-@@ -201,29 +354,66 @@ UniXNUMenuRun (
++@@ -201,29 +354,64 @@ UniXNUMenuRun (
+            Selected    = (Selected + 1) % Count;
+          }
+        }
+@@ -1052,7 +1052,7 @@ index e3e4619..88fb069 100644
+        } else if ((Key.UnicodeChar >= L'1') && (Key.UnicodeChar <= L'9') && ((UINTN)(Key.UnicodeChar - L'1') < Count)) {
+          Selected = Key.UnicodeChar - L'1';
+          UniXNULog ("menu: key %c, booting %u", Key.UnicodeChar, (UINT32)Selected);
+-@@ -231,6 +421,11 @@ UniXNUMenuRun (
++@@ -231,6 +419,11 @@ UniXNUMenuRun (
+        } else if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == CHAR_LINEFEED) ||
+                   (Key.UnicodeChar == L' ') || (Key.ScanCode == SCAN_RIGHT) || (Key.ScanCode == SCAN_SUSPEND))
+        {
+@@ -1064,7 +1064,7 @@ index e3e4619..88fb069 100644
+          UniXNULog ("menu: enter, booting %u", (UINT32)Selected);
+          break;
+        }
+-@@ -244,9 +439,22 @@ UniXNUMenuRun (
++@@ -244,9 +437,22 @@ UniXNUMenuRun (
+  
+    gBS->SetTimer (Timer, TimerCancel, 0);
+    gBS->CloseEvent (Timer);
+@@ -1087,7 +1087,7 @@ index e3e4619..88fb069 100644
+  //
+  // The Tools submenu reuses the ordinary menu loop against a temporary config
+  // whose entries are the installed menu plugins plus a leading Back entry. The
+-@@ -365,7 +573,7 @@ UniXNUMenuRunTools (
++@@ -365,7 +571,7 @@ UniXNUMenuRunTools (
+    CopyMem (SavedNotice, Ui->Notice, sizeof (SavedNotice));
+    Ui->Notice[0] = L'\0';
+    for ( ; ;) {
+@@ -1096,7 +1096,7 @@ index e3e4619..88fb069 100644
+      if ((Selected == 0) || (Selected > PluginCount)) {
+        break;
+      }
+-@@ -403,19 +611,37 @@ Done:
++@@ -403,19 +609,37 @@ Done:
+  
+  BOOLEAN
+  UniXNUMenuConfirm (
+@@ -1145,7 +1145,7 @@ index e3e4619..88fb069 100644
+      UniXNULog ("menu: confirmation needs an input device, cancelled");
+      return FALSE;
+    }
+-@@ -428,39 +654,118 @@ UniXNUMenuConfirm (
++@@ -428,39 +652,118 @@ UniXNUMenuConfirm (
+  
+    UnicodeSPrint (Line, sizeof (Line), L"%s", Entry->Confirm);
+    UniXNUUiDrawStatus (Ui, 0, Line);
+@@ -1276,7 +1276,7 @@ index e3e4619..88fb069 100644
+          continue;
+        }
+      }
+-@@ -468,16 +773,21 @@ UniXNUMenuConfirm (
++@@ -468,16 +771,21 @@ UniXNUMenuConfirm (
+      if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == CHAR_LINEFEED)) {
+        if (Items > 0) {
+          if (Shown + 1 == Items) {
