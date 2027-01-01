@@ -1,0 +1,31 @@
+diff --git a/drivers/soc/audio/ErhaiAudio.cpp b/drivers/soc/audio/ErhaiAudio.cpp
+index 6444b6a2..52279170 100644
+--- a/drivers/soc/audio/ErhaiAudio.cpp
++++ b/drivers/soc/audio/ErhaiAudio.cpp
+@@ -14,6 +14,8 @@
+ #include "CapturePipeline.h"
+ #include "Playback.h"
+ #include "OutputVolume.h"
++#include "AudioFade.h"
++#include "SpeakerTune.h"
+ #include "SpeakerProtection.h"
+ #include "SpeakerParameters.h"
+ #include "SpeakerRoute.h"
+@@ -142,6 +144,7 @@ struct Speaker {
+     static constexpr unsigned kOffset=0;
+     Amplifiers amps;
+     bool clockHeld=false, acquiring=false, releasing=false;   // the link's clock at PRM
++    int32_t env[periodFrames];   // v117: fill-only scratch (worker thread), off the stack
+     SpeakerProtection protection;
+     static constexpr unsigned kParameters=slots*periodBytes;   // of the window
+     static_assert(kParameters+sizeof erhai_speaker_parameters<=pcmDirectionBytes,"the parameters go behind the periods");
+@@ -247,7 +250,8 @@ struct Speaker {
+         const unsigned pulled=sink.pull(sink.context,stereo,periodFrames,hostTime);
+         const unsigned n=pulled<periodFrames?pulled:periodFrames;
+         IOLockLock(lock);
+-        const int32_t gain=protection.gain(mute?0:erhai_output_volume_q15(int(volume)));
++        const int32_t gainTarget=protection.gain(mute?0:erhai_output_volume_q15(int(volume)));
++        const bool resetPending=speakerResetPending; speakerResetPending=false;
+         IOLockUnlock(lock);
+         if(resetPending) resetSpeakerDsp();   // v88: hot-restart reset on the worker, before this block
+         const unsigned *route=erhai_speaker_route_for(__atomic_load_n(&speakerDegrees,__ATOMIC_ACQUIRE));
