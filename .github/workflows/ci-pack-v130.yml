@@ -75,6 +75,9 @@ jobs:
           cat ../priv/ci-v110.part* > "$RUNNER_TEMP/ci-v110.patch"
           sha256sum "$RUNNER_TEMP/ci-v110.patch"
           git apply "$RUNNER_TEMP/ci-v110.patch"
+          # The delta was produced from a git-archive tree, where export-subst expands
+          # ARCHIVED to the baseline sha; a plain clone keeps the $Format:%H$ placeholder.
+          sed -i "s/[\$]Format:%H[\$]/f54fbf6c57a8a744725562eb211d82712d6c9869/" tools/project_identity.py
           cat ../priv/ci-v130.part* | tr -d ' \r\n' | base64 -d | gunzip > "$RUNNER_TEMP/ci-v130-delta.patch"
           sha256sum "$RUNNER_TEMP/ci-v130-delta.patch"
           git apply "$RUNNER_TEMP/ci-v130-delta.patch"
