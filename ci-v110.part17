@@ -1,0 +1,13 @@
+diff --git a/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp b/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp
+index 00a089eb..6875796e 100644
+--- a/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp
++++ b/drivers/board/erhai/keyboard/ErhaiKeyboard.cpp
+@@ -1511,7 +1511,7 @@ public:
+             setProperty("CoverPhase","connector registers or IRQ unavailable");
+             return false;
+         }
+-        uint32_t sim=0;
++        uint32_t sim=0, sleepWake=0;
+         if(PE_parse_boot_argn("erhai-keyboard-sim",&sim,sizeof(sim)) && sim==1) registerAttachSimSysctl();
+         // s2idle wake by cover activity (WakeActivity.h): on by default
+         // (the boot arguments also carry erhai-keyboard-sleep-wake=1);
