@@ -1,0 +1,16 @@
+diff --git a/drivers/soc/wifi/Sm8750Wifi/WifiApple80211.h b/drivers/soc/wifi/Sm8750Wifi/WifiApple80211.h
+index 787f8204..1c8ec09f 100644
+--- a/drivers/soc/wifi/Sm8750Wifi/WifiApple80211.h
++++ b/drivers/soc/wifi/Sm8750Wifi/WifiApple80211.h
+@@ -1553,6 +1553,11 @@ inline void scanEndOwed(ScanEnds &e, ScanEndKind kind, uint32_t serial)
+   e.radioAsked = serial;
+ }
+ 
++// Whether a radio scan's end is still owed. While one is, the front end looks for it at a short interval of its own
++// instead of only on its 250 ms association tick, so SCAN_DONE — and the list the framework then reads — is not held
++// back by where in that tick the radio happened to finish.
++inline bool scanEndsOwed(const ScanEnds &e) { return e.radioAsked != e.radioDone; }
++
+ // Each association tick, with the radio's last ended ask (`done`): the number of the radio's scans whose ends go out now (each
+ // ask's serial is one more than the one before; a serial at or before the last one posted is nothing new). The list is replaced
+ // with them, so they wait for the threads in the middle of it; a published list waits the same way for its next reader.
