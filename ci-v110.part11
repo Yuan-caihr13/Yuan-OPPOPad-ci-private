@@ -1,0 +1,64 @@
+diff --git a/drivers/soc/wifi/Sm8750Wifi/Sm8750Wifi.cpp b/drivers/soc/wifi/Sm8750Wifi/Sm8750Wifi.cpp
+index 826d1bbf..38dbedd6 100644
+--- a/drivers/soc/wifi/Sm8750Wifi/Sm8750Wifi.cpp
++++ b/drivers/soc/wifi/Sm8750Wifi/Sm8750Wifi.cpp
+@@ -3629,18 +3629,6 @@ struct PsState {
+   uint32_t failures = 0;
+ };
+ PsState gPs;
+-// Packed snapshot for sysctlPsStatus: bit0 applied, bit1 awdl, bits2-3 step,
+-// bits4-5 failedWant (0 none, 1 want0, 2 want1), bits6-7 failures (sat. 3),
+-// bits8-39 generation, bits40-63 changes (truncated). Ladder thread only.
+-void publishPsSnapshot(bool awdlActive)
+-{
+-  const uint64_t failed = gPs.failedWant < 0 ? 0u : uint64_t(gPs.failedWant) + 1u;
+-  const uint64_t failures = gPs.failures > 3u ? 3u : gPs.failures;
+-  const uint64_t snap = uint64_t(gPs.applied & 1u) | (awdlActive ? 2u : 0u) |
+-                        (uint64_t(gPs.step & 3u) << 2) | (failed << 4) | (failures << 6) |
+-                        (uint64_t(gPs.generation) << 8) | (uint64_t(gPs.changes & 0xffffffu) << 40);
+-  __atomic_store_n(&gPsSnapshot, snap, __ATOMIC_RELEASE);
+-}
+ struct VdevCounters {
+   bool seen = false;
+   uint32_t recordBytes = 0, answers = 0, asked = 0;
+@@ -4777,18 +4765,15 @@ __attribute__((noinline)) void psTurn()
+     gPs.step = 0;
+     gPs.failedWant = int32_t(want);   // applied stays truthful; latched until want/generation changes
+     ++gPs.failures;
+-    publishPsSnapshot(awdlActive);
+     return;
+   }
+   if (want && gPs.step < 2) {
+     ++gPs.step;   // the DTIM policy and the inactivity time first, then the mode
+-    publishPsSnapshot(awdlActive);
+     return;
+   }
+   gPs.step = 0;
+   gPs.applied = want;
+   ++gPs.changes;
+-  publishPsSnapshot(awdlActive);
+   note("level 8: power save %s (the station's mode %u%s), association generation %u, change %u (%s)",
+        want ? "on" : "off", want, want ? ", dozing after the inactivity time" : "", gPs.generation, gPs.changes,
+        awdlActive ? "AWDL active" : "AWDL off");
+diff --git a/drivers/soc/wifi/Sm8750Wifi/WifiWmi.h b/drivers/soc/wifi/Sm8750Wifi/WifiWmi.h
+index 44921ac9..79077145 100644
+--- a/drivers/soc/wifi/Sm8750Wifi/WifiWmi.h
++++ b/drivers/soc/wifi/Sm8750Wifi/WifiWmi.h
+@@ -883,7 +883,7 @@ inline bool wmiParseBeacon(ScanEntry &out, const uint8_t *frame, uint32_t length
+     }
+     at += 2 + bytes;
+   }
+-  if (whole) *whole = at == length;
++  if (whole) *whole = at == length && !shortRsn;
+   return true;
+ }
+ 
+@@ -975,6 +975,8 @@ inline ScanEntry *scanAdd(ScanList &list, const WmiMgmtRx &rx)
+     have.ht = have.ht || found.ht;
+     // A whole beacon of the named network says all of its security: one that went from WPA2 to open drops the old elements.
+     const bool allSaid = bothNamed && !isProbe && whole;
++    const bool openCandidate = allSaid && !(found.capability & kDot11CapPrivacy) && !found.security.rsn && !found.security.wpa1;
++    const bool openBeacon = openCandidate && !found.rsnxeMalformed;
+     if (allSaid || found.security.rsn || found.security.wpa1) have.security = found.security;
+     if (allSaid || found.rsnElementLength) {
+       have.rsnElementLength = found.rsnElementLength;
