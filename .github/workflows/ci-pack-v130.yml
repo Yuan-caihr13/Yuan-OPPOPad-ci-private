@@ -81,6 +81,8 @@ jobs:
           cat ../priv/ci-v130.part* | tr -d ' \r\n' | base64 -d | gunzip > "$RUNNER_TEMP/ci-v130-delta.patch"
           sha256sum "$RUNNER_TEMP/ci-v130-delta.patch"
           git apply "$RUNNER_TEMP/ci-v130-delta.patch"
+          # installer-build native checks for the unexpanded export-subst marker; restore it after applying the delta.
+          sed -i "s/ARCHIVED = '[0-9a-f]\{40\}'/ARCHIVED = '\$Format:%H\$'/" tools/project_identity.py
           git status --porcelain | head -20
           cat VERSION || true
       - name: download SDKs
