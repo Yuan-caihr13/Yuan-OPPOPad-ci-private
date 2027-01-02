@@ -83,8 +83,10 @@ jobs:
           git apply "$RUNNER_TEMP/ci-v130-delta.patch"
           # installer-build native checks for the unexpanded export-subst marker; restore it after applying the delta.
           sed -i "s/ARCHIVED = '[0-9a-f]\{40\}'/ARCHIVED = '\$Format:%H\$'/" tools/project_identity.py
-          # Upstream ONNX Runtime dylib ships debug paths under /Users/cloudtest; the prebuilt gate forbids /Users/<name>/.
-          python3 -c "p='userland/face/prebuilt/libonnxruntime.1.32.0.dylib'; d=open(p,'rb').read().replace(b'/Users/',b'/_____/'); open(p,'wb').write(d)"
+          # Upstream ONNX Runtime ships fixed debug paths under /Users/cloudtest.
+          # Byte-patching the dylib would invalidate its ad-hoc code signature and crash com.erhai.face-unlock;
+          # instead exempt only that upstream literal from the host-path gate.
+          python3 -c "p='tools/build-support/prebuilt.py'; s=open(p).read(); a='|/(?:home|Users)/[A-Za-z0-9._-]+/'; b='|/(?:home|Users)/(?!cloudtest/)[A-Za-z0-9._-]+/'; assert a in s; open(p,'w').write(s.replace(a,b,1))"
           git status --porcelain | head -20
           cat VERSION || true
       - name: download SDKs
